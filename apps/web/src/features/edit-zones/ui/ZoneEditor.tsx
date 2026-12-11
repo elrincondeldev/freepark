@@ -1,10 +1,9 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { useEffect, useReducer, useRef, useState } from 'react'
-import { useFeedStore } from '@/entities/feed'
 import type { View } from '@/entities/view'
 import type { Zone, ZoneInput } from '@/entities/zone'
 import { fade, toast } from '@/shared/ui'
-import { initialDraft, validateDraft, zoneDraftReducer } from '../model/draft'
+import { initialDraft, toInput, validateDraft, zoneDraftReducer } from '../model/draft'
 import { useEditorKeys } from '../model/useEditorKeys'
 import { useZones } from '../model/useZones'
 import { ZoneCanvas } from './ZoneCanvas'
@@ -17,23 +16,26 @@ const same = (a: ZoneInput, b: ZoneInput) => JSON.stringify(a) === JSON.stringif
 export function ZoneEditor({
   view,
   onDirtyChange,
+  onChanged,
 }: {
   view: View
   /** true while a zone has unsaved changes, so the host can confirm before leaving */
   onDirtyChange?: (dirty: boolean) => void
+  /** a zone was saved or deleted */
+  onChanged?: () => void
 }) {
   const { zones, loaded, loadError, save, remove } = useZones(view.id)
   const [state, dispatch] = useReducer(zoneDraftReducer, initialDraft)
   const [pristine, setPristine] = useState<ZoneInput | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const markReanalysing = useFeedStore((s) => s.markReanalysing)
   const autoStarted = useRef(false)
   useEditorKeys(state, dispatch)
 
   const startNew = () => {
     setError(null)
-    dispatch({ type: 'startNew', name: `Curb ${zones.length + 1}` })
+    // New curbs on the same view usually belong to the same street.
+    dispatch({ type: 'startNew', name: `Curb ${zones.length + 1}`, street: zones.at(-1)?.street })
     setPristine(null)
   }
 
@@ -55,8 +57,7 @@ export function ZoneEditor({
   const select = (zone: Zone) => {
     setError(null)
     dispatch({ type: 'select', zone })
-    const { name, points, bandNear, bandFar, minGapCars } = zone
-    setPristine({ name, points, bandNear, bandFar, minGapCars })
+    setPristine(toInput(zone))
   }
 
   const close = () => {
@@ -66,8 +67,8 @@ export function ZoneEditor({
   }
 
   const applied = (title: string) => {
-    markReanalysing(view.cameraId)
-    toast({ title, body: 'Updating free spaces with the new zones…' })
+    onChanged?.()
+    toast({ title, body: 'The next image of this view is analysed with the new zones.' })
   }
 
   async function onSave() {

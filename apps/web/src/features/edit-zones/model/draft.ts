@@ -3,6 +3,7 @@ import type { Point } from '@/shared/lib'
 
 export const DEFAULT_ZONE: ZoneInput = {
   name: '',
+  street: '',
   points: [],
   bandNear: 0.03,
   bandFar: 0.012,
@@ -20,7 +21,7 @@ export interface DraftState {
 
 export type DraftAction =
   | { type: 'select'; zone: Zone }
-  | { type: 'startNew'; name: string }
+  | { type: 'startNew'; name: string; street?: string }
   | { type: 'cancel' }
   | { type: 'addPoint'; point: Point }
   | { type: 'movePoint'; index: number; point: Point }
@@ -39,6 +40,13 @@ export const initialDraft: DraftState = {
 }
 
 export const MIN_POINTS = 2
+export const MAX_STREET_LENGTH = 80
+
+/** The editable fields of a saved zone. */
+export function toInput(zone: Zone): ZoneInput {
+  const { name, street, points, bandNear, bandFar, minGapCars } = zone
+  return { name, street, points, bandNear, bandFar, minGapCars }
+}
 /** clicks closer than this to the previous point are ignored (double-click to finish) */
 const DUPLICATE_DISTANCE = 0.006
 
@@ -50,10 +58,9 @@ export function zoneDraftReducer(state: DraftState, action: DraftAction): DraftS
   const withPoints = (next: Point[]) => ({ ...state.draft, points: next })
   switch (action.type) {
     case 'select': {
-      const { name, points, bandNear, bandFar, minGapCars } = action.zone
       return {
         selected: action.zone.id,
-        draft: { name, points, bandNear, bandFar, minGapCars },
+        draft: toInput(action.zone),
         drawing: false,
         activePoint: null,
       }
@@ -61,7 +68,7 @@ export function zoneDraftReducer(state: DraftState, action: DraftAction): DraftS
     case 'startNew':
       return {
         selected: 'new',
-        draft: { ...DEFAULT_ZONE, name: action.name },
+        draft: { ...DEFAULT_ZONE, name: action.name, street: action.street ?? '' },
         drawing: true,
         activePoint: null,
       }
@@ -103,5 +110,9 @@ export function validateDraft(draft: ZoneInput): string | null {
   if (draft.points.length < MIN_POINTS)
     return 'A zone needs at least two points — click along the curb to add them.'
   if (!draft.name.trim()) return 'Give the zone a name.'
+  const street = draft.street.trim()
+  if (!street) return 'Choose the street this curb belongs to.'
+  if (street.length > MAX_STREET_LENGTH)
+    return `Street names are at most ${MAX_STREET_LENGTH} characters.`
   return null
 }

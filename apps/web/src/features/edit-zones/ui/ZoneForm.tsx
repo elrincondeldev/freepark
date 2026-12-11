@@ -1,7 +1,8 @@
 import type { Dispatch } from 'react'
 import type { ZoneInput } from '@/entities/zone'
 import { Button, Slider, TextField } from '@/shared/ui'
-import { MIN_POINTS, type DraftAction, type DraftState } from '../model/draft'
+import { MAX_STREET_LENGTH, MIN_POINTS, type DraftAction, type DraftState } from '../model/draft'
+import { StreetField } from './StreetField'
 
 const percent = (v: number) => `${Math.round(v * 1000) / 10}%`
 
@@ -32,6 +33,11 @@ export function ZoneForm({
         value={draft.name}
         maxLength={80}
         onChange={(e) => update({ name: e.target.value })}
+      />
+      <StreetField
+        value={draft.street}
+        maxLength={MAX_STREET_LENGTH}
+        onChange={(street) => update({ street })}
       />
       <Slider
         label="Band width near the camera"

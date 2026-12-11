@@ -3,13 +3,16 @@
   "private": true,
   "license": "MIT",
   "workspaces": [
+    "apps/api",
     "apps/web"
   ],
   "scripts": {
-    "dev": "npm run dev -w apps/web",
-    "dev:api": "cd apps/api && uv run uvicorn app.main:app --reload --port ${API_PORT:-4000}",
-    "build": "npm run build -w apps/web",
-    "test": "npm run test -w apps/web && cd apps/api && uv run pytest -q",
-    "lint": "npm run lint -w apps/web && cd apps/api && uv run ruff check ."
+    "dev": "npm run dev -w @freepark/web",
+    "dev:api": "npm run dev -w @freepark/api",
+    "dev:worker": "npm run dev:worker -w @freepark/api",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present"
   }
 }

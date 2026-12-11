@@ -1,5 +1,3 @@
-import { browserClientId } from './browserState'
-
 export class ApiError extends Error {
   readonly status: number
   constructor(status: number, message: string) {
@@ -13,7 +11,6 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(path, {
     ...init,
     headers: {
-      'X-Client-Id': browserClientId(),
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
       ...init?.headers,
     },

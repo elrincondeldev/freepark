@@ -3,9 +3,6 @@ export type ConnectionState = 'connecting' | 'open' | 'reconnecting'
 export interface WsClientOptions<TIn> {
   url: string
   onMessage: (msg: TIn) => void
-  /** Message announcing the current topic set; re-sent on every (re)connect. */
-  subscribeMessage: (topics: string[]) => unknown
-  beforeSubscribe?: () => Promise<void>
   onState?: (state: ConnectionState) => void
   WebSocketImpl?: typeof WebSocket
   baseDelayMs?: number
@@ -14,18 +11,16 @@ export interface WsClientOptions<TIn> {
 }
 
 /**
- * JSON WebSocket client with jittered exponential reconnect. Keeps a set of subscribed
- * topics and re-announces it whenever it changes and after every reconnect.
+ * JSON WebSocket client with jittered exponential reconnect. The server pushes everything
+ * on connect, so the client never needs to announce anything.
  */
 export class WsClient<TIn> {
   private ws: WebSocket | null = null
-  private ready = false
-  private topics: string[] = []
   private attempts = 0
   private timer: ReturnType<typeof setTimeout> | null = null
   private closed = false
-  private readonly opts: Required<Omit<WsClientOptions<TIn>, 'onState' | 'beforeSubscribe'>> &
-    Pick<WsClientOptions<TIn>, 'onState' | 'beforeSubscribe'>
+  private readonly opts: Required<Omit<WsClientOptions<TIn>, 'onState'>> &
+    Pick<WsClientOptions<TIn>, 'onState'>
 
   constructor(opts: WsClientOptions<TIn>) {
     this.opts = {
@@ -42,24 +37,9 @@ export class WsClient<TIn> {
     this.opts.onState?.(this.attempts === 0 ? 'connecting' : 'reconnecting')
     const ws = new this.opts.WebSocketImpl(this.opts.url)
     this.ws = ws
-    this.ready = false
     ws.onopen = () => {
       this.attempts = 0
       this.opts.onState?.('open')
-      if (this.opts.beforeSubscribe) {
-        void this.opts
-          .beforeSubscribe()
-          .catch((error) => console.error(error))
-          .finally(() => {
-            if (this.ws === ws) {
-              this.ready = true
-              this.sendSubscribe()
-            }
-          })
-      } else {
-        this.ready = true
-        this.sendSubscribe()
-      }
     }
     ws.onmessage = (event) => {
       try {
@@ -89,17 +69,11 @@ export class WsClient<TIn> {
     this.timer = setTimeout(() => this.connect(), delay)
   }
 
-  setTopics(topics: string[]): void {
-    const next = [...new Set(topics)].sort()
-    if (next.join() === this.topics.join()) return
-    this.topics = next
-    this.sendSubscribe()
-  }
-
-  private sendSubscribe(): void {
-    if (this.ready && this.ws && this.ws.readyState === this.opts.WebSocketImpl.OPEN) {
-      this.ws.send(JSON.stringify(this.opts.subscribeMessage(this.topics)))
-    }
+  /** Sends a JSON message when connected; returns false otherwise. */
+  send(message: unknown): boolean {
+    if (!this.ws || this.ws.readyState !== 1) return false
+    this.ws.send(JSON.stringify(message))
+    return true
   }
 
   close(): void {

@@ -1,42 +1,59 @@
 import { render, screen } from '@testing-library/react'
-import { useCameraStore } from '@/entities/camera'
-import { useReplicateKeyStore } from '@/entities/replicate-key'
+import { useStreetStore } from '@/entities/street'
+import { mockApi } from '@/test/mockApi'
+import { detail } from '@/test/streetDetail'
+import { healthy, street } from '@/test/streets'
 import { App } from './App'
 
-class NoopSocket {
-  static OPEN = 1
+class SilentSocket {
   readyState = 0
-  close() {}
+  onopen: (() => void) | null = null
+  onclose: (() => void) | null = null
+  onmessage: (() => void) | null = null
+  onerror: (() => void) | null = null
   send() {}
+  close() {}
 }
 
+const granVia = street('gran-via', 'Gran Vía', { status: 'free', freeSpaces: 2 })
+
 beforeEach(() => {
-  window.history.pushState({}, '', '/app')
-  vi.stubGlobal('WebSocket', NoopSocket)
-  useCameraStore.setState({ cameras: [] })
-  useReplicateKeyStore.getState().setKey('')
+  vi.unstubAllGlobals()
+  vi.stubGlobal('WebSocket', SilentSocket)
+  sessionStorage.clear()
+  useStreetStore.setState({ streets: null, health: null, connection: 'connecting' })
+  mockApi({
+    'GET /api/streets/gran-via': detail(granVia),
+    'GET /api/streets': { streets: [granVia], generatedAt: 'now' },
+    'GET /api/health': healthy(),
+    'GET https://api.github.com': { stargazers_count: 1 },
+  })
 })
 
-test('shows the empty state on first visit', () => {
+const at = (path: string) => window.history.replaceState({}, '', path)
+
+test('the landing page leads to the street list', () => {
+  at('/')
   render(<App />)
-  expect(screen.getByRole('link', { name: 'FreePark home' })).toBeInTheDocument()
-  expect(screen.getByText(/Find a free spot/)).toBeInTheDocument()
-  expect(screen.getByLabelText('Replicate API token')).toHaveFocus()
+  expect(screen.getAllByRole('link', { name: /free streets/i })[0]).toHaveAttribute('href', '/app')
 })
 
-test('shows camera cards for watched cameras', () => {
-  useCameraStore.setState({ cameras: [{ id: '47', label: 'Home street', notify: false }] })
+test('the app shows the street list without any setup step', async () => {
+  at('/app')
   render(<App />)
-  expect(screen.getByRole('heading', { name: 'Home street' })).toBeInTheDocument()
+  expect(await screen.findByText('Gran Vía')).toBeInTheDocument()
+  expect(screen.queryByLabelText(/token/i)).not.toBeInTheDocument()
 })
 
-test('the root path shows the landing page without starting the live connection', () => {
-  window.history.pushState({}, '', '/')
-  const socket = vi.fn()
-  vi.stubGlobal('WebSocket', socket)
-  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+test('a copied street address opens the street page directly', async () => {
+  at('/app/streets/gran-via')
   render(<App />)
-  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Find a free spot/)
-  expect(screen.queryByLabelText('Replicate API token')).toBeNull()
-  expect(socket).not.toHaveBeenCalled()
+  expect(await screen.findByRole('heading', { name: 'Gran Vía' })).toBeInTheDocument()
+  expect(screen.getByRole('img', { name: /Towards the port/ })).toBeInTheDocument()
+})
+
+test('the admin area loads lazily and asks for the token', async () => {
+  at('/admin')
+  render(<App />)
+  expect(await screen.findByLabelText('Admin token')).toBeInTheDocument()
 })

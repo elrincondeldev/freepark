@@ -1,29 +1,23 @@
-import { jsonBody, request, saveBrowserState } from '@/shared/api'
+import { adminRequest, jsonBody } from '@/shared/api'
 import type { View } from '../model/types'
 
-async function saved<T>(result: Promise<T>): Promise<T> {
-  const value = await result
-  await saveBrowserState()
-  return value
-}
+const cam = (id: string) => encodeURIComponent(id)
 
+/** Viewpoint administration (admin token required). */
 export const viewApi = {
-  list: (cameraId: string) => request<View[]>(`/api/cameras/${cameraId}/views`),
+  list: (cameraId: string) => adminRequest<View[]>(`/api/admin/cameras/${cam(cameraId)}/views`),
   create: (cameraId: string, frameId: string, name: string) =>
-    saved(
-      request<View>(`/api/cameras/${cameraId}/views`, {
-        method: 'POST',
-        body: jsonBody({ frameId, name }),
-      }),
-    ),
+    adminRequest<View>(`/api/admin/cameras/${cam(cameraId)}/views`, {
+      method: 'POST',
+      body: jsonBody({ frameId, name }),
+    }),
   rename: (viewId: number, name: string) =>
-    saved(request<View>(`/api/views/${viewId}`, { method: 'PATCH', body: jsonBody({ name }) })),
-  remove: (viewId: number) => saved(request<void>(`/api/views/${viewId}`, { method: 'DELETE' })),
+    adminRequest<View>(`/api/admin/views/${viewId}`, { method: 'PATCH', body: jsonBody({ name }) }),
+  remove: (viewId: number) =>
+    adminRequest<void>(`/api/admin/views/${viewId}`, { method: 'DELETE' }),
   recaptureReference: (viewId: number, frameId: string) =>
-    saved(
-      request<View & { zonesRealigned: boolean }>(`/api/views/${viewId}/reference`, {
-        method: 'POST',
-        body: jsonBody({ frameId }),
-      }),
-    ),
+    adminRequest<View & { zonesRealigned: boolean }>(`/api/admin/views/${viewId}/reference`, {
+      method: 'POST',
+      body: jsonBody({ frameId }),
+    }),
 }

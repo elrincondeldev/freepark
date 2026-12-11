@@ -1,5 +1,4 @@
 import { AnimatePresence } from 'framer-motion'
-import { useFeedStore } from '@/entities/feed'
 import { viewApi } from '@/entities/view'
 import { toast } from '@/shared/ui'
 import { useViews } from '../model/useViews'
@@ -13,6 +12,8 @@ export interface ViewManagerProps {
   currentViewId: number | null
   unknownView: boolean
   onEditZones: (viewId: number) => void
+  /** views changed; the host refreshes the camera */
+  onChanged?: () => void
 }
 
 export function ViewManager({
@@ -21,13 +22,11 @@ export function ViewManager({
   currentViewId,
   unknownView,
   onEditZones,
+  onChanged,
 }: ViewManagerProps) {
   const { views, error, busy, run } = useViews(cameraId)
-  const markReanalysing = useFeedStore((s) => s.markReanalysing)
-
-  /** Views changed: the API re-analyses the latest image; show progress meanwhile. */
   const changed = <T,>(result: T | undefined) => {
-    if (result !== undefined) markReanalysing(cameraId)
+    if (result !== undefined) onChanged?.()
     return result
   }
 

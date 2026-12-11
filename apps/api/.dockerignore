@@ -1,9 +1,5 @@
-.venv
+node_modules
+dist
 data
-tests
-scripts
-docs
-**/__pycache__
-.pytest_cache
-.ruff_cache
+coverage
 .env

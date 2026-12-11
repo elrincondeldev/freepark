@@ -1,47 +1,35 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { useCameraStore } from '@/entities/camera'
-import { useFeedStore } from '@/entities/feed'
-import { AddCameraButton } from '@/features/add-camera'
-import { ReplicateKeyControl } from '@/features/manage-replicate-key'
-import { SoundToggle } from '@/features/toggle-alert-sound'
-import type { ConnectionState } from '@/shared/lib'
+import type { ReactNode } from 'react'
+import { useStreetStore } from '@/entities/street'
+import { SoundToggle } from '@/features/street-alerts'
+import { paths } from '@/shared/config'
+import { Link, type ConnectionState } from '@/shared/lib'
 import { LogoMark, Wordmark } from '@/shared/ui'
-import { DataControl } from './DataControl'
 
-export function AppHeader() {
-  const connection = useFeedStore((s) => s.connection)
-  const hasCameras = useCameraStore((s) => s.cameras.length > 0)
-  const storageAvailable = useCameraStore((s) => s.storageAvailable)
-
+export function AppHeader({ children }: { children?: ReactNode }) {
+  const connection = useStreetStore((s) => s.connection)
   return (
     <header className="sticky top-0 z-20 border-b border-line/70 bg-bg/80 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3 sm:flex-nowrap">
-        <div className="flex items-center gap-2.5">
-          <a href="/" className="flex items-center gap-2.5 rounded-xl" aria-label="FreePark home">
-            <LogoMark size={32} className="drop-shadow-sm" />
-            <Wordmark className="font-semibold tracking-tight" />
-          </a>
-          <ConnectionPill state={connection} />
-        </div>
-        <div className="order-3 flex w-full justify-end sm:order-none sm:ml-auto sm:w-auto">
-          {hasCameras && <AddCameraButton />}
-        </div>
-        <div className="ml-auto flex items-center gap-2 sm:ml-0">
-          <DataControl />
-          <ReplicateKeyControl />
+      <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
+        <Link
+          to={paths.home}
+          className="flex items-center gap-2.5 rounded-xl"
+          aria-label="FreePark streets"
+        >
+          <LogoMark size={32} className="drop-shadow-sm" />
+          <Wordmark className="font-semibold tracking-tight" />
+        </Link>
+        <ConnectionPill state={connection} />
+        <div className="ml-auto flex items-center gap-2">
+          {children}
           <SoundToggle />
         </div>
       </div>
-      {!storageAvailable && (
-        <p className="bg-warn/15 px-4 py-1.5 text-center text-xs text-warn" role="status">
-          Your browser blocks storage — cameras you add won't be remembered after this visit.
-        </p>
-      )}
     </header>
   )
 }
 
-function ConnectionPill({ state }: { state: ConnectionState }) {
+export function ConnectionPill({ state }: { state: ConnectionState }) {
   return (
     <AnimatePresence mode="wait">
       {state !== 'open' && (

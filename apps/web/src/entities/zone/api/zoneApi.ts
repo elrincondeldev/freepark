@@ -1,17 +1,22 @@
-import { jsonBody, request, saveBrowserState } from '@/shared/api'
-import type { Zone, ZoneInput } from '../model/types'
+import { adminRequest, jsonBody } from '@/shared/api'
+import type { StreetSuggestion, Zone, ZoneInput } from '../model/types'
 
-async function saved<T>(result: Promise<T>): Promise<T> {
-  const value = await result
-  await saveBrowserState()
-  return value
-}
-
+/** Zone administration (admin token required). */
 export const zoneApi = {
-  list: (viewId: number) => request<Zone[]>(`/api/views/${viewId}/zones`),
+  list: (viewId: number) => adminRequest<Zone[]>(`/api/admin/views/${viewId}/zones`),
   create: (viewId: number, zone: ZoneInput) =>
-    saved(request<Zone>(`/api/views/${viewId}/zones`, { method: 'POST', body: jsonBody(zone) })),
+    adminRequest<Zone>(`/api/admin/views/${viewId}/zones`, {
+      method: 'POST',
+      body: jsonBody(zone),
+    }),
   update: (zoneId: number, patch: Partial<ZoneInput>) =>
-    saved(request<Zone>(`/api/zones/${zoneId}`, { method: 'PATCH', body: jsonBody(patch) })),
-  remove: (zoneId: number) => saved(request<void>(`/api/zones/${zoneId}`, { method: 'DELETE' })),
+    adminRequest<Zone>(`/api/admin/zones/${zoneId}`, { method: 'PATCH', body: jsonBody(patch) }),
+  remove: (zoneId: number) =>
+    adminRequest<void>(`/api/admin/zones/${zoneId}`, { method: 'DELETE' }),
+  suggestStreets: async (q: string) =>
+    (
+      await adminRequest<{ streets: StreetSuggestion[] }>(
+        `/api/admin/streets/suggest?q=${encodeURIComponent(q)}`,
+      )
+    ).streets,
 }

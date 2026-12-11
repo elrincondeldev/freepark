@@ -1,138 +1,130 @@
 # FreePark API
 
-FastAPI service that watches public JPEG cameras, including Vigo's
-(`https://camaras.vigo.org/webcam/cam.php?id=NN`),
-while at least one client subscribes to them, detects new images, works out which stored
-viewpoint each frame shows, detects vehicles through Replicate and computes free curb space.
+Node.js 22 / TypeScript service built with Fastify. It watches **every official Vigo traffic
+camera**, recognises which saved viewpoint each new image shows, detects vehicles through
+Replicate only for viewpoints with zones, and publishes free curb space **by street** to any
+visitor. OpenCV.js runs in bounded worker threads; Sharp handles JPEG conversion.
+
+## Two processes, one database
+
+The same build runs as two processes that share `DATA_DIR`:
+
+| Process | Entry | Job |
+|---|---|---|
+| `api` | `dist/server.js` | Public read-only REST + WebSocket, images, and the token-protected `/api/admin` |
+| `worker` | `dist/worker-main.js` | Polls the Vigo catalogue's cameras, analyses images, writes results |
+
+SQLite (`DATA_DIR/freepark.db`, WAL mode) is the only channel between them: the worker writes
+zone results, camera status and a heartbeat; the API writes viewpoints, zones and reanalysis
+requests and bumps `config_version`, which the worker reads every 2 s. Run one worker.
 
 ```bash
-uv sync
-uv run uvicorn app.main:app --reload --port 4000   # or `npm run dev:api` from the repo root
-uv run pytest -q
-uv run ruff check .
+npm ci                                   # from the repository root
+npm run dev -w @freepark/api             # API on :4000
+npm run dev:worker -w @freepark/api      # worker (same .env)
+npm test -w @freepark/api                # no live Vigo or Replicate calls
+npm run build -w @freepark/api
+npm start -w @freepark/api               # after build; and: npm run start:worker -w @freepark/api
 ```
 
-The browser owns durable views, zones and exemplar images. It sends a snapshot to the API
-when opened or reconnected. The API keeps one isolated in-memory session per browser id;
-`DATA_DIR` holds temporary frames and session images (default `./data`, `/tmp/freepark`
-in Docker). Restarting the API requires an open browser to reconnect and restore its data.
-Run one API worker per instance: active analysis sessions live in process memory. Separate
-workers need sticky routing to keep a browser on the same worker.
+### Per-image pipeline (worker)
+
+quality → viewpoint match (including ignored viewpoints) → **stop** if unknown (image becomes
+a candidate for the admin), ignored, without zones, or the hourly detection budget is spent →
+vehicle detection → zone evaluation → write `zone_results` with the frame ID → learn exemplar.
+Unknown viewpoints never cost a detection. Zone history is kept per zone, so a camera that
+turns away and back keeps confirming spaces; editing a zone resets its history.
+
+Cameras with zones are polled every `ACTIVE_POLL_SECONDS`, the rest every `IDLE_POLL_SECONDS`
+(so the admin sees current images and candidates). All requests to Vigo share one token bucket
+(`SOURCE_MAX_REQUESTS_PER_SECOND`). If the catalogue cannot be loaded, cameras with viewpoints
+are still monitored.
 
 ## Configuration
 
-Every setting is an environment variable (also read from `.env`). See `../../.env.example`.
+See [`../../.env.example`](../../.env.example).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `API_PORT` | `4000` | Port used by `npm run dev:api` / Docker |
-| `CORS_ORIGIN` | `http://localhost:5173` | Comma-separated allowed browser origins |
-| `DATA_DIR` | `./data` | Temporary frames and session images |
-| `POLL_INTERVAL_SECONDS` | `5` | Conditional poll interval per watched camera |
-| `FRAME_RETENTION` | `20` | Frames kept per camera (exemplars are stored separately) |
-| `DETECTOR` | `replicate` | `replicate` or `fake` (deterministic boxes, no token needed) |
-| `REPLICATE_MODEL` | Grounding DINO (pinned version) | `owner/name:version` |
-| `REPLICATE_INPUT_TEMPLATE` | `{"image": "{image}", "query": "car", …}` | JSON input; `"{image}"` becomes a data URI |
-| `REPLICATE_OUTPUT_FORMAT` | `grounding_dino` | Output parser: `grounding_dino` or `yolo` |
-| `DETECTION_UPSCALE` | `3` | Frame upscaling before inference |
-| `DETECTION_MIN_CONFIDENCE` | `0.15` | Detections below are dropped |
-| `DETECTION_MAX_BOX_AREA` | `0.2` | Boxes larger than this fraction of the frame are dropped |
-| `MAX_CONCURRENT_PREDICTIONS` | `4` | Global cap on in-flight Replicate predictions |
-| `FAKE_DETECTIONS_FILE` | – | JSON fixture for `DETECTOR=fake` (`{"<sha256 prefix>|*": [{cls, conf, box}]}`) |
-| `VIEW_MASK` | `0,0,1,0.09` | Burned-in banner rectangle ignored for matching/quality (`x,y,w,h`) |
-| `VIEW_MIN_INLIERS` | `25` | Minimum RANSAC inliers to accept a view match |
-| `BLUR_THRESHOLD` / `DARK_THRESHOLD` | `1.0` / `25` | Frame quality limits |
-| `AVAILABLE_CONFIRM_FRAMES` | `2` | Consecutive free frames before a stretch is reported available |
-| `GAP_MARGIN` | `1.15` | Car lengths required per space (zone `minGapCars` overrides) |
+| `API_HOST` / `API_PORT` | `0.0.0.0` / `4000` | Listen address |
+| `CORS_ORIGIN` | `http://localhost:5173` | Comma-separated allowed origins |
+| `DATA_DIR` | `./data` (`/data` in Docker) | SQLite database, frames, exemplars, candidates |
+| `ADMIN_TOKEN` | unset | Bearer token for `/api/admin` (≥ 32 chars). Unset: admin returns `404` |
+| `REPLICATE_API_TOKEN` | unset | Server token for detection. Unset: `analysis_disabled` |
+| `MAX_PREDICTIONS_PER_HOUR` | `300` | Rolling cap on detections (`budget_exhausted` beyond it) |
+| `ACTIVE_POLL_SECONDS` / `IDLE_POLL_SECONDS` | `10` / `120` | Poll intervals (old `POLL_INTERVAL_SECONDS` sets the active one) |
+| `SOURCE_MAX_REQUESTS_PER_SECOND` | `2` | Global rate to `camaras.vigo.org` |
+| `RESULT_FRESH_SECONDS` / `RESULT_EXPIRE_SECONDS` | `240` / `900` | Result freshness: fresh → stale → no data |
+| `CANDIDATE_MAX_PER_CAMERA` | `6` | Unknown-viewpoint images kept per camera |
+| `WORKER_HEARTBEAT_MAX_AGE_SECONDS` | `30` | Heartbeat age after which the worker counts as down |
+| `MAX_BACKOFF_SECONDS` / `OFFLINE_AFTER_FAILURES` | `60` / `3` | Source failure policy |
+| `FRAME_RETENTION` | `20` | Frames kept per camera (frames of published results are never pruned) |
+| `DETECTOR` | `replicate` | `replicate` or deterministic `fake` |
+| `REPLICATE_MODEL` | pinned Grounding DINO | `owner/name:version` |
+| `REPLICATE_INPUT_TEMPLATE` / `REPLICATE_OUTPUT_FORMAT` | Grounding DINO | Model input and parser |
+| `REPLICATE_TIMEOUT_SECONDS` / `MAX_CONCURRENT_PREDICTIONS` | `90` / `4` | Prediction limits |
+| `DETECTION_UPSCALE` / `DETECTION_MIN_CONFIDENCE` / `DETECTION_MAX_BOX_AREA` | `3` / `0.15` / `0.2` | Detection tuning |
+| `FAKE_DETECTIONS_FILE` | – | JSON fixture for `DETECTOR=fake` |
+| `VIEW_MASK` | `0,0,1,0.09` | Timestamp banner excluded from vision |
+| `VIEW_MIN_INLIERS` / `VIEW_MAX_EXEMPLARS` | `25` / `5` | View acceptance and learning |
+| `BLUR_THRESHOLD` / `DARK_THRESHOLD` | `1` / `25` | Frame quality limits |
+| `AVAILABLE_CONFIRM_FRAMES` / `GAP_MARGIN` | `2` / `1.15` | Occupancy smoothing and space size |
 
-The model choice is documented in [docs/model-benchmark.md](docs/model-benchmark.md).
+Tokens are read from the environment only; they are never logged, stored or returned.
 
-## Coordinates
+## Public REST (no authentication, read-only)
 
-All geometry is normalised to the frame: `x` and `y` in `[0, 1]`, origin top-left. Boxes are
-`[x1, y1, x2, y2]`; polygons are `[[x, y], …]`. Zone band widths (`bandNear`, `bandFar`) are
-half-widths as a fraction of the image **width**, at the end of the line nearer the camera
-(lower in the image) and the end further away, whichever direction it was drawn in.
+| Method & path | Response |
+|---|---|
+| `GET /api/health` | `{status, worker:{up,lastHeartbeat}, cameras:{monitored,offline}, detection:{enabled,usedLastHour,budgetPerHour}}` |
+| `GET /api/streets` | `{streets:[{id,name,lat,lon,freeSpaces,status,updatedAt,cameras}], generatedAt}` |
+| `GET /api/streets/{id}` | `{street, entries:[{cameraId,cameraName,viewId,viewName,frameId,frameUrl,capturedAt,freshness,freeSpaces,zones:[{zoneId,name,spaces,available:[{polygon,spaces}],occupied:[{polygon}]}]}]}`; `404` if unknown |
+| `GET /api/catalog/cities` | The Vigo city descriptor |
+| `GET /api/catalog/cities/vigo/cameras` | Official camera list (cached six hours) |
+| `GET /api/cameras/{id}/frames/{frameId}.jpg` | Immutable JPEG; `404` if pruned |
+| `GET /api/views/{viewId}/reference.jpg` | Reference image of a viewpoint |
+| `GET /api/candidates/{id}.jpg` | Latest image of an unknown-viewpoint candidate |
 
-## REST
-
-| Method & path | Body | Response |
-|---|---|---|
-| `GET /api/health` | – | `{"status": "ok"}` |
-| `GET /api/catalog/cities` | – | `[{id, name, country, lat, lon, provider, scope}]` — camera directories: `scope: city` (Vigo, Madrid, Málaga street cameras) or `country` (DGT road cameras across Spain) |
-| `GET /api/catalog/cities/{city}/cameras` | – | `{city, cameras: [{id, name, lat, lon, input, previewUrl}]}` from the city's open-data listing, cached for 6 h; pass `input` to the probe endpoint to add a camera. `404` unknown city; `502` listing unavailable |
-| `GET /api/cameras/probe?input=<url or id>` | `X-Client-Id` for custom URLs | `200 {cameraId, frameId, capturedAt, url, sourceUrl?}`; `400` bad input; `502` unusable image |
-| `POST /api/cameras/sources` | `X-Client-Id` and `{sources: {cameraId: sourceUrl}}` | Restores public camera URLs into this browser's temporary session; at most 24 per call |
-| `GET /api/cameras/{id}/probe` | – | same as above for a bare id (`4` → `04`) |
-| `GET /api/cameras/{id}/frames/{frameId}.jpg` | – | JPEG, `Cache-Control: immutable`; `404` when pruned |
-| `POST /api/cameras/{id}/reanalyze?fresh=` | `Replicate-Api-Key` header (optional) | Re-runs analysis of the camera's latest image using the caller's key. Watched camera with the same key: `202 {queued: true}`, result follows over the WebSocket; `fresh=true` forces a new prediction. An unwatched camera is analysed right away without retaining per-user state: `200 {queued: false, analysis}` (a new prediction). `502` if no image can be obtained |
-| `GET /api/cameras/{id}/views` | – | `[View]` |
-| `POST /api/cameras/{id}/views` | `{frameId, name}` | `201 View` — saves that frame as the view's reference |
-| `PATCH /api/views/{viewId}` | `{name}` | `View` |
-| `DELETE /api/views/{viewId}` | – | `204`; deletes its zones and exemplars |
-| `POST /api/views/{viewId}/reference` | `{frameId}` | `View & {zonesRealigned: bool}` — zones are carried over when the new image matches the old one |
-| `GET /api/views/{viewId}/reference.jpg` | – | reference JPEG |
-| `GET /api/views/{viewId}/zones` | – | `[Zone]` |
-| `POST /api/views/{viewId}/zones` | `{name, points, bandNear, bandFar, minGapCars?}` | `201 Zone`; `422` if < 2 or > 64 points, coords outside `[0,1]`, band ≤ 0 |
-| `PATCH /api/zones/{zoneId}` | any subset; `minGapCars: null` clears the override | `Zone` |
-| `DELETE /api/zones/{zoneId}` | – | `204` |
-| `GET /api/state` | `X-Client-Id` header | Browser snapshot including base64 exemplar images |
-| `GET /api/state/status` | `X-Client-Id` header | Whether this browser's temporary session has been restored |
-| `POST /api/state` | `X-Client-Id` header and snapshot JSON | Restore a browser session after reload |
-
-`View = {id, cameraId, name, createdAt, referenceUrl, exemplarCount, zoneCount}`
-`Zone = {id, viewId, name, points, bandNear, bandFar, minGapCars, updatedAt}`
-
-Browser-specific view and zone requests include `X-Client-Id`. Creating, editing or deleting
-views and zones re-analyses the camera's latest frame (reusing its
-detections, so no extra prediction).
-
-Custom camera IDs are stable hashes of normalized source URLs. Source URLs must be public
-HTTP(S) hostnames on standard ports, return a decodable JPEG of at most 5 MB and 4096 pixels
-on either side, and cannot redirect. The API resolves and pins only public IP addresses for
-each request. Browsers keep URLs locally and re-register them after reconnecting; the API
-does not persist them.
+A street's status is `free` (fresh results with ≥ 1 space), `full` (fresh results, no space),
+`stale` (only stale results) or `no_data`. Only fresh results count towards `freeSpaces`.
+`frameUrl` is always the image the result was computed from, never a newer image of the
+camera. Polygons are normalised `[x,y]` pairs in `[0,1]`. Errors use `{"detail": ...}`.
 
 ## WebSocket `/ws`
 
-Client → server (send the full set on connect and whenever it changes; ids are normalised,
-invalid ones ignored, at most 24):
+No subscription is needed. On connect the server sends
+`{"type":"streets","streets":[...],"health":{...},"generatedAt":"..."}`; afterwards
+`{"type":"street","street":{...}}` whenever one street's count, status or time changes
+(including fresh → stale), `{"type":"streets",...}` when streets are added or removed, and
+`{"type":"health","health":{...}}` when health changes. `{"type":"ping"}` (or `ping`) gets
+`{"type":"pong"}`; any other client message is ignored.
 
-```json
-{"type": "subscribe", "cameras": ["47", "04"], "replicateApiKey": "your-key", "clientId": "browser-id"}
-```
+## Admin REST (`Authorization: Bearer <ADMIN_TOKEN>`)
 
-Server → client:
+All under `/api/admin`. Wrong or missing token: `401`; ten failures from one address within
+15 minutes: `429`. Every change bumps `config_version` so the worker reloads.
 
-```jsonc
-{"type": "subscribed", "cameras": ["04", "47"]}
+| Method & path | Behaviour |
+|---|---|
+| `GET /session` | `{ok:true}` — token check |
+| `GET /cameras`, `GET /cameras/{id}` | `{id,name,lat,lon,online,status,reason,viewId,lastFrameId,lastFrameUrl,lastCapturedAt,lastMatchedAt,views,zones,candidates}` (list wrapped in `{cameras}`) |
+| `GET /cameras/{id}/probe` | Fetch and store the current image: `{cameraId,frameId,capturedAt,url}` |
+| `POST /cameras/{id}/reanalyze?fresh=` | Queue a reanalysis for the worker (`202`) |
+| `GET/POST /cameras/{id}/views` | List / create a viewpoint from `{frameId,name}` (`201`) |
+| `PATCH /views/{id}` | `{name?, ignored?}` |
+| `DELETE /views/{id}` | `204` |
+| `POST /views/{id}/reference` | Replace the reference image `{frameId}`; zones are realigned when matched |
+| `GET/POST /views/{id}/zones` | List / create `{name,street,points,bandNear,bandFar,minGapCars?}` — `street` 1–80 chars, required |
+| `PATCH/DELETE /zones/{id}` | Edit (any field, including `street`) / delete |
+| `GET /cameras/{id}/candidates` | `{candidates:[{id,cameraId,imageUrl,sightings,firstSeen,lastSeen}]}` |
+| `POST /candidates/{id}/promote` | `{name}` → new viewpoint from the candidate image (`201`) |
+| `POST /candidates/{id}/ignore` | New ignored viewpoint: recognised, never analysed (`201`) |
+| `DELETE /candidates/{id}` | `204` |
+| `GET /streets/suggest?q=` | `{streets:[{id,name}]}` |
+| `GET /usage` | `{lastHour,last24h,budgetPerHour,perCamera:[{cameraId,count}]}` |
+| `GET /export` | Full configuration with base64 reference images |
+| `POST /import` | Replace the configuration (`{views,zones}`); accepts this export and the old browser snapshot, whose zones join a street named after the zone. Invalid input changes nothing (`400`) |
 
-// a new image was stored (sent before analysis)
-{"type": "frame", "cameraId": "47", "frameId": "1791963398-3fa1c2d4",
- "capturedAt": "2026-10-14T07:36:38+00:00", "url": "/api/cameras/47/frames/1791963398-3fa1c2d4.jpg"}
-
-// analysis of that frame
-{"type": "analysis", "cameraId": "47", "frameId": "1791963398-3fa1c2d4",
- "capturedAt": "…", "analysedAt": "…",
- "status": "ok",                 // ok | unknown_view | low_quality | analysis_unavailable | analysis_disabled
- "viewId": 3, "viewName": "Avenue north", "viewConfidence": 0.87,
- "vehicles": [{"box": [0.66, 0.8, 0.78, 0.97], "cls": "car", "conf": 0.62, "zoneId": 5}],
- "zones": [{"zoneId": 5, "name": "Right curb", "spaces": 1,
-            "occupied": [{"polygon": [[0.7, 0.98], …]}],
-            "available": [{"polygon": [[0.6, 0.62], …], "spaces": 1}]}],
- "totalAvailable": 1,            // null unless status is ok and the view has zones
- "reason": "rate limited",       // analysis_unavailable / analysis_disabled only
- "qualityReason": "too blurred"} // low_quality only
-
-// source health (offline after 3 consecutive failed fetches, online again on recovery)
-{"type": "camera_status", "cameraId": "04", "online": false, "lastError": "empty response"}
-
-{"type": "error", "message": "unknown message"}
-```
-
-The key is optional: without it, frames still stream and analysis reports
-`analysis_disabled` (unless `DETECTOR=fake`). It is held only in memory while the connection
-is active and is never echoed in server messages. Analyses are isolated by key and browser
-id; connections using different settings never receive each other's results. On subscribe, the latest
-`camera_status` (if offline), `frame` and `analysis` for that key are replayed. Polling stops
-when the last connection using that camera and key disconnects.
+Street names that differ only in case or accents share one street (`gran-via` for "Gran Vía"
+and "gran via"); a street disappears with its last zone. The removed session-era endpoints
+(`/api/state`, `/api/cameras/probe`, public view/zone routes, `X-Client-Id`) return `404`.

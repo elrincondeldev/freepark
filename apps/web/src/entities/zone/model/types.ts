@@ -5,6 +5,9 @@ export interface Zone {
   id: number
   viewId: number
   name: string
+  /** public street this curb belongs to */
+  street: string
+  streetId: string
   points: Point[]
   /** band half-width as a fraction of image width, at the first / last point */
   bandNear: number
@@ -14,4 +17,9 @@ export interface Zone {
   updatedAt: string
 }
 
-export type ZoneInput = Omit<Zone, 'id' | 'viewId' | 'updatedAt'>
+export type ZoneInput = Omit<Zone, 'id' | 'viewId' | 'streetId' | 'updatedAt'>
+
+export interface StreetSuggestion {
+  id: string
+  name: string
+}

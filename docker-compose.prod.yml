@@ -20,6 +20,9 @@ services:
       CORS_ORIGIN: https://${DOMAIN:-getfreepark.com}
     logging: *logging
 
+  worker:
+    logging: *logging
+
   web:
     ports: !reset []
     logging: *logging

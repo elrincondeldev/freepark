@@ -1,164 +1,143 @@
 # Deploying FreePark
 
-FreePark runs on one small server: [Caddy](https://caddyserver.com) serves HTTPS (with
-automatic Let's Encrypt certificates) and forwards everything to the web container, which
-serves the app and proxies `/api` and `/ws` to the API. Only Caddy is reachable from the
-internet.
+FreePark runs on one Docker host. Caddy terminates HTTPS and forwards everything to nginx,
+which serves the React app and proxies `/api` and `/ws` to the Node.js/Fastify API. A
+separate `worker` container polls Vigo's cameras and runs the analysis. Only Caddy is
+publicly reachable in production.
 
 ```
-browser ──https──▶ caddy :443 ──▶ web (nginx) ──/api, /ws──▶ api (FastAPI)
+browser ──https──▶ caddy :443 ──▶ web (nginx) ──/api, /ws──▶ api (Fastify, Node 22)
+                                                               │  SQLite + images
+                                                    freepark_data volume (/data)
+                                                               │
+                         camaras.vigo.org ◀── worker ──▶ Replicate (server token, hourly budget)
 ```
 
-This guide uses a server in Spain from [Clouding.io](https://clouding.io) (Barcelona) and a
-domain managed in Squarespace (`getfreepark.com`). Any Linux server with Docker works the
-same way, **as long as it is in Spain** (see below).
+`api` and `worker` share the `freepark_data` volume: the SQLite database (viewpoints, zones,
+streets, results) and the reference images. **Back it up** (see *Day to day*). Run exactly one
+worker.
 
-**Cost:** one small server, roughly €5–7 a month. There is no database and nothing to back
-up: users' data lives in their browsers, and each user pays for AI analysis with their own
-Replicate key.
+> **The server must stay in Spain.** Vigo's camera server (and other Spanish city cameras)
+> refuse foreign IP addresses. Check that the host can download an official Vigo image before
+> deploying.
 
-> **Why a server in Spain?** Some camera publishers only accept connections from Spanish IP
-> addresses. Vigo's and Málaga's camera servers refuse servers abroad (we tested from
-> Germany), while Madrid and the DGT accept them. From a server outside Spain, adding a Vigo
-> or Málaga camera fails with "FreePark couldn't get an image from this camera", and the API
-> logs `camera images for vigo can't be fetched from this server`.
+## 1. Prepare a server and DNS
 
-## 1. Create the server (in Spain)
+Use Ubuntu 24.04 with at least 2 GB RAM and 1–2 vCPUs. Open TCP ports 22, 80 and 443 (plus
+UDP 443 for HTTP/3), and point your domain's A record at the server. Optionally configure an
+AAAA record for its IPv6 address.
 
-1. If you don't have an SSH key yet, create one on your computer and copy the public part:
-
-   ```bash
-   ssh-keygen -t ed25519 -C "freepark"
-   ```
-   ```bash
-   pbcopy < ~/.ssh/id_ed25519.pub
-   ```
-
-   (`pbcopy` is macOS; elsewhere print it with `cat ~/.ssh/id_ed25519.pub`.)
-
-2. Sign up at [clouding.io](https://clouding.io), add your SSH key (paste the public key),
-   and create a server with:
-
-   | Option | Choose |
-   |---|---|
-   | Location | Spain (Barcelona) |
-   | Image | Ubuntu 24.04 |
-   | Size | **2 GB RAM**, 1–2 vCPU (the first build needs ~1.5 GB; the app itself uses far less) |
-   | Disk | the smallest offered (FreePark uses about 3 GB) |
-   | SSH key | the one from step 1 |
-   | Firewall | allow inbound **TCP 22, 80, 443** and **UDP 443** |
-   | Name | `freepark` |
-
-3. Note the server's public **IPv4** address.
-
-4. **Check that the camera publishers accept this server** before going further. Log in
-   (`ssh root@YOUR_SERVER_IP`) and run:
-
-   ```bash
-   curl -s -o /dev/null -m 15 -w "vigo: %{http_code} %{size_download} bytes\n" "https://camaras.vigo.org/webcam/cam.php?id=09"; curl -s -o /dev/null -m 15 -w "malaga: %{http_code} %{size_download} bytes\n" "https://ctraficomovilidad.malaga.eu/recursos/movilidad/camaras_trafico/TV-87.jpg"
-   ```
-
-   Both lines should say `200` and thousands of bytes. `000 0 bytes` means that publisher
-   blocks this server: pick another provider in Spain.
-
-## 2. Point the domain at the server (Squarespace)
-
-In Squarespace, open **Domains → getfreepark.com → DNS** (DNS Settings):
-
-1. Under **Squarespace Defaults**, delete the default records that point the domain at
-   Squarespace (the `@` A records and the `www` CNAME). Keep any **MX** records if you use
-   email on this domain.
-2. Under **Custom Records**, add:
-
-   | Type | Host | Data |
-   |---|---|---|
-   | A | `@` | your server's IPv4 |
-   | AAAA | `@` | your server's IPv6 (optional) |
-   | CNAME | `www` | `getfreepark.com` |
-
-   If Squarespace won't accept the CNAME, add an **A** record for `www` with the IPv4 instead.
-
-3. Wait until the domain resolves to your server (usually minutes, sometimes up to a few
-   hours):
-
-   ```bash
-   dig +short getfreepark.com
-   ```
-
-## 3. Install Docker on the server
+After logging in, verify Vigo access:
 
 ```bash
-ssh root@YOUR_SERVER_IP
+curl -s -o /dev/null -m 15 -w "vigo: %{http_code} %{size_download} bytes\n" \
+  "https://camaras.vigo.org/webcam/cam.php?id=09"
 ```
+
+A successful check returns `200` and thousands of bytes. If it returns `000 0 bytes`, choose
+another network/provider.
+
+Install Docker:
+
 ```bash
 apt update && apt upgrade -y && curl -fsSL https://get.docker.com | sh
 ```
 
-Ubuntu installs security updates automatically (unattended-upgrades is on by default).
-
-## 4. Start FreePark
+## 2. Configure and start
 
 ```bash
 git clone https://github.com/elrincondeldev/freepark.git /opt/freepark
-```
-```bash
-cd /opt/freepark && printf 'COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml\nDOMAIN=getfreepark.com\n' > .env
-```
-```bash
+cd /opt/freepark
+cat > .env <<EOF
+COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+DOMAIN=getfreepark.com
+ADMIN_TOKEN=$(openssl rand -hex 32)
+REPLICATE_API_TOKEN=r8_your_token_here
+MAX_PREDICTIONS_PER_HOUR=300
+EOF
+chmod 600 .env
 docker compose up -d --build
 ```
 
-The first build takes a few minutes. Then watch Caddy get the certificate (press Ctrl+C to
-stop following the log):
+Replace `getfreepark.com` with your domain and put your Replicate token in
+`REPLICATE_API_TOKEN`. Keep `.env` private: `ADMIN_TOKEN` opens `/admin`, and the Replicate
+token pays for every detection (`MAX_PREDICTIONS_PER_HOUR` caps the spend). Read the admin
+token with `grep ADMIN_TOKEN .env` when you need it. Other settings from `.env.example` can be
+added too. The API Dockerfile performs the npm build and runs as an unprivileged Node user.
+
+Watch certificate issuance:
 
 ```bash
 docker compose logs -f caddy
 ```
 
-Open <https://getfreepark.com> (landing page) and <https://getfreepark.com/app> (the app).
-`https://getfreepark.com/api/health` should return `{"status":"ok"}`.
-
-Other settings from [`.env.example`](.env.example) (polling interval, detection model…) can
-go in the same `.env`.
-
-## Updating
-
-After pushing changes to GitHub:
+Then verify:
 
 ```bash
-cd /opt/freepark && git pull && docker compose up -d --build && docker image prune -f
+curl -fsS https://getfreepark.com/api/health
+# {"status":"ok","worker":{"up":true,...},"cameras":{"monitored":61,...},"detection":{"enabled":true,...}}
 ```
 
-Users' cameras and settings are kept in their browsers, so updates don't lose anything.
-Viewers reconnect automatically after the API restarts.
+`worker.up` must be `true` and `detection.enabled` must be `true` once the Replicate token is
+set. Then open `https://getfreepark.com/admin`, sign in with the admin token and set up
+viewpoints and street zones (see the README). The public list is at
+`https://getfreepark.com/app`. Docker healthchecks: `api` checks `/api/health`, `worker`
+checks that its heartbeat is recent.
+
+## Migrating from the browser-based version
+
+1. **Before upgrading**, open the old app in the browser that holds your zones and use
+   **Data → Export**. Keep that file: the new app clears old browser data on first load.
+2. Add `ADMIN_TOKEN` and `REPLICATE_API_TOKEN` to `.env` and deploy as above (`api`, `worker`,
+   `web` and the `freepark_data` volume).
+3. Open `/admin` → **Import** and choose the exported file. Each zone joins a street named
+   after the zone; rename streets per zone in the camera pages.
+4. Check `/api/health` (worker up, detection enabled) and that `/app` lists the streets.
+5. Rollback: check out the previous release and `docker compose up -d --build`. The old version
+   ignores the volume; its users start empty, so keep the export from step 1.
+
+## 3. Update
+
+```bash
+cd /opt/freepark
+git pull
+docker compose up -d --build
+docker image prune -f
+```
+
+Viewpoints, zones, streets and results live in the `freepark_data` volume and survive updates;
+database migrations run automatically when the containers start.
 
 ## Day to day
 
-| Task | Command (in `/opt/freepark`) |
+| Task | Command in `/opt/freepark` |
 |---|---|
-| Status | `docker compose ps` |
-| Logs | `docker compose logs -f api` (or `web`, `caddy`) |
+| Status and health | `docker compose ps` |
+| API logs | `docker compose logs -f api` |
+| Worker logs | `docker compose logs -f worker` |
+| Detection usage | `/admin` → Usage, or `detection.usedLastHour` in `/api/health` |
+| Back up data | `docker compose exec api node -e "require('better-sqlite3')('/data/freepark.db').backup('/data/backup.db')"`, then `docker compose cp api:/data ./freepark-backup` |
+| Web/proxy logs | `docker compose logs -f web caddy` |
 | Restart | `docker compose restart` |
 | Stop | `docker compose down` |
+| Local smoke with fake AI | `DETECTOR=fake ADMIN_TOKEN=$(openssl rand -hex 32) docker compose up --build` |
 
-- Containers restart on their own after a crash or a server reboot.
-- Logs are capped at 30 MB per container, so they can't fill the disk.
-- For free uptime alerts, point a monitor (UptimeRobot, Better Stack…) at
-  `https://getfreepark.com/api/health`.
+Production logging is capped by `docker-compose.prod.yml`. For uptime alerts, monitor
+`https://YOUR_DOMAIN/api/health`.
 
 ## Troubleshooting
 
-- **No certificate / browser warning:** the domain doesn't point at the server yet (check
-  `dig +short getfreepark.com`), or ports 80/443 are closed in your provider's firewall. Caddy
-  retries on its own once that's fixed. If you added an AAAA record, it must be the server's
-  IPv6.
-- **502 Bad Gateway right after an update:** the API is still starting; wait a few seconds.
-- **"Can't reach the camera directory" in the app:** see `docker compose logs api`. A city's
-  open-data portal may be down; the rest keep working.
-
-## Notes
-
-- The domain lives in one place: `DOMAIN` in `.env`. Share tags in
-  `apps/web/index.html` also use `https://getfreepark.com`; change both if you use another
-  domain.
-- To stop paying, delete the server in your provider's console.
+- **Certificate warnings:** confirm DNS and inbound ports 80/443. Caddy retries automatically.
+- **502 after an update:** wait for the API healthcheck, then inspect `docker compose logs api`.
+- **Camera directory unavailable:** inspect API logs and check `datos.vigo.org`; stale cached
+  entries are used when a refresh fails.
+- **Cameras offline / probe fails:** run the Vigo `curl` check on the host. A non-Spanish IP
+  is refused by Vigo.
+- **Worker down in `/api/health`:** `docker compose logs worker`; the heartbeat is written
+  every 5 s and counts as down after `WORKER_HEARTBEAT_MAX_AGE_SECONDS`.
+- **Analysis disabled:** set `REPLICATE_API_TOKEN` in `.env` and run `docker compose up -d`.
+  To test the full UI without one, use `DETECTOR=fake`.
+- **Streets stay stale:** the cameras may be showing unknown viewpoints. Review candidates in
+  `/admin` and promote or ignore them; check `/admin` → Usage for an exhausted budget.
+- **`/admin` says the admin area is turned off:** `ADMIN_TOKEN` is unset in `.env`.
+- **WebSocket disconnects:** keep nginx's `/ws` upgrade configuration.

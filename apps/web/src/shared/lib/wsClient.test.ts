@@ -23,9 +23,6 @@ class MockSocket {
     this.readyState = 1
     this.onopen?.()
   }
-  subscriptions() {
-    return this.sent.map((s) => JSON.parse(s).cameras)
-  }
 }
 
 beforeEach(() => {
@@ -37,7 +34,6 @@ afterEach(() => vi.useRealTimers())
 function client(onMessage = vi.fn(), onState = vi.fn()) {
   const c = new WsClient<unknown>({
     url: 'ws://test/ws',
-    subscribeMessage: (cameras) => ({ type: 'subscribe', cameras }),
     onMessage,
     onState,
     WebSocketImpl: MockSocket as unknown as typeof WebSocket,
@@ -46,21 +42,18 @@ function client(onMessage = vi.fn(), onState = vi.fn()) {
   return { c, onMessage, onState }
 }
 
-test('subscribes on open and whenever the topic set changes', () => {
-  const { c } = client()
-  c.setTopics(['47'])
+test('sends nothing on open: the server pushes the snapshot by itself', () => {
+  const { c, onState } = client()
   c.connect()
   const ws = MockSocket.instances[0]
+  expect(ws.url).toBe('ws://test/ws')
   ws.open()
-  c.setTopics(['47', '04'])
-  c.setTopics(['04', '47']) // same set: no duplicate message
-  c.setTopics(['04'])
-  expect(ws.subscriptions()).toEqual([['47'], ['04', '47'], ['04']])
+  expect(ws.sent).toEqual([])
+  expect(onState).toHaveBeenLastCalledWith('open')
 })
 
-test('reconnects with backoff and restores subscriptions', () => {
+test('reconnects with backoff after the connection drops', () => {
   const { c, onState } = client()
-  c.setTopics(['47', '04'])
   c.connect()
   MockSocket.instances[0].open()
   MockSocket.instances[0].close() // connection drops
@@ -70,7 +63,7 @@ test('reconnects with backoff and restores subscriptions', () => {
   vi.advanceTimersByTime(1)
   expect(MockSocket.instances).toHaveLength(2)
   MockSocket.instances[1].open()
-  expect(MockSocket.instances[1].subscriptions()).toEqual([['04', '47']])
+  expect(MockSocket.instances[1].sent).toEqual([])
   expect(onState).toHaveBeenLastCalledWith('open')
 })
 
@@ -84,12 +77,15 @@ test('backoff grows and is capped', () => {
   expect(delays).toEqual([1000, 2000, 4000, 8000, 15000, 15000, 15000])
 })
 
-test('parses messages and stops after close()', () => {
+test('parses messages, sends only when open and stops after close()', () => {
   const { c, onMessage } = client()
   c.connect()
   const ws = MockSocket.instances[0]
+  expect(c.send({ type: 'ping' })).toBe(false)
   ws.open()
-  ws.onmessage?.({ data: JSON.stringify({ type: 'subscribed', cameras: [] }) })
+  expect(c.send({ type: 'ping' })).toBe(true)
+  expect(ws.sent).toEqual(['{"type":"ping"}'])
+  ws.onmessage?.({ data: JSON.stringify({ type: 'pong' }) })
   ws.onmessage?.({ data: 'not json' })
   expect(onMessage).toHaveBeenCalledTimes(1)
   c.close()

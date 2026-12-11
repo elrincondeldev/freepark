@@ -1,1 +1,1 @@
-export { AppHeader } from './ui/AppHeader'
+export { AppHeader, ConnectionPill } from './ui/AppHeader'

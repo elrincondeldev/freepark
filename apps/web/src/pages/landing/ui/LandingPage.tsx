@@ -1,6 +1,5 @@
 import { animate, motion, useInView, useReducedMotion, type Variants } from 'framer-motion'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useCameraStore } from '@/entities/camera'
 import { APP_PATH, GITHUB_URL } from '@/shared/config'
 import {
   BellIcon,
@@ -50,13 +49,12 @@ function Reveal({
 }
 
 export function LandingPage() {
-  const returning = useCameraStore((s) => s.cameras.length > 0)
-  const appLabel = returning ? 'Open your cameras' : 'Open the app'
+  const appLabel = 'See free streets'
 
   return (
     <div className="relative min-h-screen overflow-x-clip">
       <Backdrop />
-      <Nav appLabel={returning ? 'Your cameras' : 'Open app'} />
+      <Nav appLabel="Free streets" />
 
       <main>
         {/* hero */}
@@ -74,7 +72,7 @@ export function LandingPage() {
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-free opacity-60" />
                   <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-free" />
                 </span>
-                Live in Spain
+                Live in Vigo
               </span>
               Open source · MIT
               <ArrowRightIcon width={12} height={12} />
@@ -90,8 +88,8 @@ export function LandingPage() {
               variants={rise}
               className="mt-6 max-w-xl text-pretty text-lg leading-8 text-muted"
             >
-              FreePark watches public street cameras and marks free curb space in green, so you know
-              where to park before you leave home.
+              FreePark watches Vigo's public traffic cameras around the clock and lists the streets
+              with free curb space right now, so you know where to park before you leave home.
             </motion.p>
 
             <motion.div variants={rise} className="mt-9 flex flex-wrap items-center gap-3">
@@ -112,7 +110,7 @@ export function LandingPage() {
               variants={rise}
               className="mt-7 flex flex-wrap gap-x-5 gap-y-2 text-sm text-muted"
             >
-              {['No account needed', 'Your own AI key', 'Runs in your browser'].map((item) => (
+              {['No account needed', 'Nothing to set up', 'Updated every minute'].map((item) => (
                 <li key={item} className="flex items-center gap-1.5">
                   <CheckIcon width={15} height={15} className="text-free" strokeWidth={2.5} />
                   {item}
@@ -229,8 +227,8 @@ function CountUp({ to, suffix = '' }: { to: number; suffix?: string }) {
 
 function Stats() {
   const stats: [ReactNode, string][] = [
-    [<CountUp key="c" to={2500} suffix="+" />, 'live cameras'],
-    [<CountUp key="s" to={4} />, 'open-data sources'],
+    [<CountUp key="c" to={100} suffix="+" />, 'city cameras'],
+    [<CountUp key="s" to={1} suffix=" min" />, 'between updates'],
     [<CountUp key="a" to={0} />, 'accounts to create'],
     [<CountUp key="m" to={100} suffix="%" />, 'open source'],
   ]
@@ -285,26 +283,26 @@ function HowItWorks() {
   const steps = [
     {
       icon: <SearchIcon width={20} height={20} />,
-      title: 'Pick a camera',
-      body: 'Search a street or tap Near me. Vigo, Madrid, Málaga and road cameras across Spain, each with a live preview.',
+      title: 'Open the street list',
+      body: 'Streets with free space come first, with how many spaces and how recent the image is.',
     },
     {
       icon: <PencilIcon width={20} height={20} />,
-      title: 'Draw the curb once',
-      body: 'Trace where cars park. When a camera turns, every saved viewpoint is recognised and its curb lines follow.',
+      title: 'See the free stretch',
+      body: 'Tap a street to see the camera image with the free curb in green and the parked cars in red.',
     },
     {
       icon: <BellIcon width={20} height={20} />,
       title: 'Know when it frees up',
-      body: 'Gaps long enough for a car turn green. Turn on the bell and get an alert the moment a space opens.',
+      body: 'Follow the streets you care about and get an alert the moment one of them has space.',
     },
   ]
   return (
     <section id="how" className="mx-auto max-w-6xl scroll-mt-24 px-5 py-24 sm:px-8 sm:py-32">
       <SectionHeading
         eyebrow="How it works"
-        title="Three steps, then it watches for you."
-        body="No sensors, no hardware. Just the public cameras your city already runs."
+        title="Three taps, then it watches for you."
+        body="No sensors, no hardware. Just the public cameras the city already runs."
       />
       <Reveal as="ul" className="relative mt-16 grid gap-5 md:grid-cols-3">
         <div
@@ -360,19 +358,19 @@ function Features() {
   const features = [
     {
       icon: <LocateIcon width={20} height={20} />,
-      title: 'Near me, anywhere in Spain',
-      body: 'One search across 2,500+ city and road cameras. Share your location and the closest come first.',
+      title: 'Nearest streets first',
+      body: 'Share your location and streets with free space are ordered by distance from you.',
       wide: true,
     },
     {
       icon: <KeyIcon />,
-      title: 'Bring your own AI key',
-      body: 'Detection runs on Replicate with your token. You only pay for the cameras you watch.',
+      title: 'Nothing to configure',
+      body: 'The server analyses every camera for everyone. Open the list and it is already up to date.',
     },
     {
       icon: <LockIcon />,
       title: 'Private by default',
-      body: 'No accounts, no database. Cameras, zones and saved searches stay in your browser.',
+      body: 'No accounts. The streets you follow are remembered only in your browser.',
     },
     {
       icon: <RefreshIcon width={20} height={20} />,
@@ -386,8 +384,8 @@ function Features() {
     },
     {
       icon: <CameraIcon width={20} height={20} />,
-      title: 'Any public camera',
-      body: 'City not listed? Paste a direct image link from any public camera in the world.',
+      title: 'Every image dated',
+      body: 'Each count shows how old it is, and outdated results are marked, never passed off as live.',
       wide: true,
     },
   ]
@@ -449,8 +447,8 @@ function OpenSource() {
             Built in the open. Yours to run.
           </h2>
           <p className="mt-4 text-pretty text-lg leading-8 text-muted">
-            FreePark is MIT licensed. Self-host it in one command, add your city’s cameras, or send
-            a pull request. A star helps more people find it.
+            FreePark is MIT licensed. Self-host it in one command for your city, or send a pull
+            request. A star helps more people find it.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <GitHubStarButton size="lg" />
@@ -516,7 +514,7 @@ function FinalCta({ label }: { label: string }) {
           Your next parking spot is already on camera.
         </motion.h2>
         <motion.p variants={rise} className="relative mx-auto mt-4 max-w-md text-white/65">
-          Free to use. No sign-up. Ready in under a minute.
+          Free to use. No sign-up. Nothing to set up.
         </motion.p>
         <motion.div variants={rise} className="relative mt-9 flex justify-center">
           <a

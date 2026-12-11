@@ -38,6 +38,11 @@ export function ViewCard({
             className="h-full w-full object-cover"
           />
         )}
+        {view.ignored && (
+          <span className="absolute bottom-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
+            Ignored · not analysed
+          </span>
+        )}
         {isCurrent && (
           <span className="absolute left-2 top-2 rounded-full bg-free px-2 py-0.5 text-[11px] font-medium text-white">
             Showing now

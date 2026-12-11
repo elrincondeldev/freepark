@@ -5,6 +5,8 @@ const zone: Zone = {
   id: 3,
   viewId: 1,
   name: 'Right curb',
+  street: 'Gran Vía',
+  streetId: 'gran-via',
   points: [
     [0.1, 0.9],
     [0.2, 0.5],
@@ -44,6 +46,8 @@ test('editing points of an existing zone', () => {
 test('validation messages', () => {
   expect(validateDraft({ ...zone, points: [[0, 0]] })).toMatch(/at least two points/)
   expect(validateDraft({ ...zone, name: '  ' })).toMatch(/name/)
+  expect(validateDraft({ ...zone, street: ' ' })).toMatch(/street/)
+  expect(validateDraft({ ...zone, street: 'x'.repeat(81) })).toMatch(/80/)
   expect(validateDraft(zone)).toBeNull()
 })
 
@@ -52,4 +56,10 @@ test('a double-click does not add a duplicate point', () => {
   s = reduce(s, { type: 'addPoint', point: [0.1, 0.1] })
   s = reduce(s, { type: 'addPoint', point: [0.1, 0.101] })
   expect(s.draft.points).toHaveLength(1)
+})
+
+test('a new zone can start with a street and selecting a zone keeps its street', () => {
+  const s = reduce(initialDraft, { type: 'startNew', name: 'Curb 2', street: 'Urzaiz' })
+  expect(s.draft.street).toBe('Urzaiz')
+  expect(reduce(s, { type: 'select', zone }).draft.street).toBe('Gran Vía')
 })

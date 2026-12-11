@@ -1,28 +1,28 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { svgPoints } from '@/shared/lib'
 import { motionPresets } from '@/shared/ui'
-import type { AnalysisMessage } from '../model/messages'
+import type { OverlayZone } from '../model/types'
 
 /**
  * Parking overlay in normalised coordinates (viewBox 0 0 1 1) stacked on the image.
- * Red: vehicles occupying a zone. Green: available curb stretches. Dashed: other vehicles.
- * The overlay cross-fades as a whole when a new frame's analysis arrives; shapes inside
- * do not animate individually.
+ * Green: available curb stretches. Red: stretches taken by parked cars. The overlay
+ * cross-fades as a whole when a new image's result arrives; shapes do not animate.
  */
 export function ParkingOverlay({
-  analysis,
+  frameKey,
+  zones,
   faded = false,
-  showOthers = true,
 }: {
-  analysis: AnalysisMessage | undefined
+  /** identifies the analysed image; a new key cross-fades the overlay */
+  frameKey: string
+  zones: OverlayZone[] | undefined
   faded?: boolean
-  showOthers?: boolean
 }) {
   return (
     <AnimatePresence initial={false}>
-      {analysis && (
+      {zones && (
         <motion.svg
-          key={analysis.frameId + analysis.analysedAt}
+          key={frameKey}
           viewBox="0 0 1 1"
           preserveAspectRatio="none"
           className="pointer-events-none absolute inset-0 h-full w-full"
@@ -31,56 +31,33 @@ export function ParkingOverlay({
           exit={{ opacity: 0 }}
           transition={motionPresets.slow}
           data-testid="overlay"
-          data-frame={analysis.frameId}
+          data-frame={frameKey}
           aria-hidden
         >
-          <OverlayShapes analysis={analysis} showOthers={showOthers} />
+          {zones.flatMap((z) => [
+            ...z.occupied.map((o, i) => (
+              <polygon
+                key={`o-${z.zoneId}-${i}`}
+                points={svgPoints(o.polygon)}
+                className="fill-busy/30 stroke-busy"
+                strokeWidth={1.5}
+                vectorEffect="non-scaling-stroke"
+                data-kind="occupied"
+              />
+            )),
+            ...z.available.map((a, i) => (
+              <polygon
+                key={`a-${z.zoneId}-${i}`}
+                points={svgPoints(a.polygon)}
+                className="fill-free/40 stroke-free"
+                strokeWidth={2}
+                vectorEffect="non-scaling-stroke"
+                data-kind="available"
+              />
+            )),
+          ])}
         </motion.svg>
       )}
     </AnimatePresence>
-  )
-}
-
-function OverlayShapes({
-  analysis,
-  showOthers,
-}: {
-  analysis: AnalysisMessage
-  showOthers: boolean
-}) {
-  const vehicles = analysis.vehicles ?? []
-  return (
-    <>
-      {(analysis.zones ?? []).flatMap((z) =>
-        z.available.map((a, i) => (
-          <polygon
-            key={`a-${z.zoneId}-${i}`}
-            points={svgPoints(a.polygon)}
-            className="fill-free/35 stroke-free"
-            strokeWidth={2}
-            vectorEffect="non-scaling-stroke"
-            data-kind="available"
-          />
-        )),
-      )}
-      {vehicles.map((v, i) => {
-        const parked = v.zoneId !== null
-        if (!parked && !showOthers) return null
-        return (
-          <rect
-            key={`v-${i}`}
-            x={v.box[0]}
-            y={v.box[1]}
-            width={v.box[2] - v.box[0]}
-            height={v.box[3] - v.box[1]}
-            className={parked ? 'fill-busy/15 stroke-busy' : 'fill-none stroke-white/45'}
-            strokeWidth={parked ? 1.5 : 1}
-            strokeDasharray={parked ? undefined : '3 3'}
-            vectorEffect="non-scaling-stroke"
-            data-kind={parked ? 'occupied' : 'other'}
-          />
-        )
-      })}
-    </>
   )
 }

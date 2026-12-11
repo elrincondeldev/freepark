@@ -20,7 +20,8 @@ export function ZoneList({
               onClick={() => onSelect(z)}
               className="w-full rounded-lg border border-line px-3 py-2 text-left text-sm hover:bg-surface-2"
             >
-              {z.name}
+              <span className="block">{z.name}</span>
+              <span className="block text-xs text-muted">{z.street}</span>
             </button>
           </li>
         ))}

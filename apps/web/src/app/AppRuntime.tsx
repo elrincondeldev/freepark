@@ -1,9 +1,11 @@
-import { useAvailabilityAlerts } from '@/features/availability-alerts'
-import { useLiveUpdates } from '@/features/live-updates'
+import { useStreetsLive } from '@/entities/street'
+import { useFollowedPruning } from '@/features/follow-street'
+import { useStreetAlerts } from '@/features/street-alerts'
 
-/** App-wide background processes: the live socket and availability alerts. */
+/** Live street data, followed-street pruning and alerts for the public app. */
 export function AppRuntime() {
-  useLiveUpdates()
-  useAvailabilityAlerts()
+  useStreetsLive()
+  useFollowedPruning()
+  useStreetAlerts()
   return null
 }
